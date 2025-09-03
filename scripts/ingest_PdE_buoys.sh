@@ -280,7 +280,7 @@ if ! docker run --rm \
   -v "$LOCAL_GP_DIR":/data \
   -w /work python:3.11-slim bash -lc \
   "set -euo pipefail; pip install --no-cache-dir pyarrow shapely >/dev/null && \
-   python scripts/PdE_buoy_ingestion/add_geoparquet_metadata.py /data"; then
+   python scripts/add_geoparquet_metadata.py /data"; then
   log "GeoParquet annotation failed"
   exit 1
 fi
@@ -291,7 +291,7 @@ if ! docker run --rm \
   -v "${PWD}":/work \
   -v "$LOCAL_GP_DIR":/data \
   -w /work python:3.11-slim bash -lc \
-  "set -euo pipefail; pip install --no-cache-dir pyarrow >/dev/null && python scripts/PdE_buoy_ingestion/verify_geoparquet_metadata.py /data/$SINGLE_NAME"; then
+  "set -euo pipefail; pip install --no-cache-dir pyarrow >/dev/null && python scripts/verify_geoparquet_metadata.py /data/$SINGLE_NAME"; then
   log "GeoParquet verification failed"
   exit 1
 fi
