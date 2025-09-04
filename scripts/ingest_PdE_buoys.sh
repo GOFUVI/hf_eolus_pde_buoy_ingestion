@@ -23,7 +23,7 @@ Options:
   --lon LON                  Buoy longitude in decimal degrees.
   --lat LAT                  Buoy latitude in decimal degrees.
   --output-name NAME         Basename for the consolidated GeoParquet (no extension).
-                             Final file will be 'NAME_0.parquet'. Defaults to the
+                             Final file will be 'NAME.parquet'. Defaults to the
                              last segment of --source-prefix.
   --stac-item-properties-json FILE
                             JSON file with extra STAC item properties to merge.
@@ -267,7 +267,7 @@ fi
 ########## 5. Rename CTAS single output to stable name in S3 (no local consolidation) ##########
 # Determine created object from CTAS manifest
 SINGLE_NAME_BASENAME=${OUTPUT_NAME:-$(basename "$SOURCE_PREFIX")}
-SINGLE_NAME="${SINGLE_NAME_BASENAME}_0.parquet"
+SINGLE_NAME="${SINGLE_NAME_BASENAME}.parquet"
 CTAS_FILE_S3=""
 if [ -n "$MANIFEST_URI" ] && [ "$MANIFEST_URI" != "null" ]; then
   log "Downloading CTAS manifest to parse created object"

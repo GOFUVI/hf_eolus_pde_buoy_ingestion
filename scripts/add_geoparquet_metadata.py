@@ -4,7 +4,7 @@
 This script can operate in three modes:
 - In-place: updates GeoParquet metadata on each Parquet fragment.
 - Consolidate by buoy: groups all fragments per buoy partition and writes a
-  single file per partition named '<buoy>_0.parquet', embedding GeoParquet metadata.
+  single file per partition named '<buoy>.parquet', embedding GeoParquet metadata.
 - Single-file output: concatenates all fragments under a root and writes a
   single file with a user-provided filename embedding GeoParquet metadata.
 """
@@ -283,7 +283,7 @@ def consolidate_dataset(uri: str, manifest_file: str | None = None) -> None:
             meta[b"geo"] = json.dumps(geo_meta).encode("utf-8")
             table = table.replace_schema_metadata(meta)
 
-        target = f"{root}/buoy={buoy}/{buoy}_0.parquet"
+        target = f"{root}/buoy={buoy}/{buoy}.parquet"
         pq.write_table(table, target, filesystem=fs)
 
         # Remove old fragments except the new target
