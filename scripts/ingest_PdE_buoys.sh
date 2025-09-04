@@ -147,6 +147,11 @@ fi
 
 PROFILE_OPT=(--profile "$PROFILE")
 
+# Per-run staging and stable assets locations
+RUN_ID=$(date +%s)
+ASSETS_PREFIX="${PARQUET_PREFIX%/}/assets"
+STAGING_PREFIX="${PARQUET_PREFIX%/}/_staging/${RUN_ID}"
+
 log "Starting ingestion for s3://$BUCKET/$SOURCE_PREFIX"
 # List source files for ingestion
 log "Listing files in s3://$BUCKET/$SOURCE_PREFIX/"
@@ -161,6 +166,8 @@ res=$(run_aws athena start-query-execution \
 qid=$(echo "$res" | jq -r '.QueryExecutionId')
 wait_for_query "$qid"
 
+ 
+
 # 2. (Re)create external CSV table
 #   First drop the existing table if it exists to update the schema
 log "Dropping existing table ${DATABASE}.${CSV_TABLE} if exists"
@@ -171,6 +178,8 @@ res=$(run_aws athena start-query-execution \
     --region "$REGION" "${PROFILE_OPT[@]}")
 qid=$(echo "$res" | jq -r '.QueryExecutionId')
 wait_for_query "$qid"
+
+
 # Create external CSV table
 SQL_CSV=$(cat <<EOF
 CREATE EXTERNAL TABLE IF NOT EXISTS ${DATABASE}.${CSV_TABLE} (
@@ -204,16 +213,13 @@ qid=$(echo "$res" | jq -r '.QueryExecutionId')
 wait_for_query "$qid"
 
 # 4. Create Parquet table in Athena (CTAS) with buoy geometry
-#    Clean target prefix to allow overwrite on reruns
-log "Cleaning target S3 prefix s3://${BUCKET}/${PARQUET_PREFIX%/}/ before CTAS"
-run_aws s3 rm "s3://${BUCKET}/${PARQUET_PREFIX%/}/" --recursive --region "$REGION" "${PROFILE_OPT[@]}"
 CTAS_FILE="ctas.sql"
 cat > "$CTAS_FILE" <<EOF
 CREATE TABLE ${DATABASE}.${PARQUET_TABLE}
 WITH (
   format='PARQUET',
   parquet_compression='SNAPPY',
-  external_location='s3://${BUCKET}/${PARQUET_PREFIX%/}/'
+  external_location='s3://${BUCKET}/${STAGING_PREFIX}/'
 ) AS
 SELECT
   date_parse(timestamp_str, '%Y %m %d %H') AS timestamp,
@@ -255,7 +261,7 @@ fi
 
 if [ -z "$CTAS_FILE_S3" ] || [ "$CTAS_FILE_S3" = "null" ]; then
   log "CTAS manifest unavailable or unparsable; falling back to s3 listing"
-  listing=$(run_aws s3 ls "s3://${BUCKET}/${PARQUET_PREFIX%/}/" --recursive --region "$REGION" "${PROFILE_OPT[@]}")
+  listing=$(run_aws s3 ls "s3://${BUCKET}/${STAGING_PREFIX}/" --recursive --region "$REGION" "${PROFILE_OPT[@]}")
   first_key=$(echo "$listing" | awk '{print $4}' | head -n 1)
   if [ -n "$first_key" ]; then
     CTAS_FILE_S3="s3://$BUCKET/$first_key"
@@ -267,14 +273,14 @@ if [ -z "$CTAS_FILE_S3" ]; then
   exit 1
 fi
 
-log "Renaming CTAS object $CTAS_FILE_S3 to s3://${BUCKET}/${PARQUET_PREFIX%/}/$SINGLE_NAME"
-run_aws s3 mv "$CTAS_FILE_S3" "s3://${BUCKET}/${PARQUET_PREFIX%/}/$SINGLE_NAME" --region "$REGION" "${PROFILE_OPT[@]}"
+log "Moving CTAS object $CTAS_FILE_S3 to s3://${BUCKET}/${ASSETS_PREFIX}/$SINGLE_NAME"
+run_aws s3 mv "$CTAS_FILE_S3" "s3://${BUCKET}/${ASSETS_PREFIX}/$SINGLE_NAME" --region "$REGION" "${PROFILE_OPT[@]}"
 
 # 6. Add GeoParquet metadata to the single Parquet file in-place
 log "Annotating GeoParquet metadata on $SINGLE_NAME"
 LOCAL_GP_DIR="${PWD}/.geoparquet_tmp_$(date +%s)_$$"
 mkdir -p "$LOCAL_GP_DIR"
-run_aws s3 cp "s3://${BUCKET}/${PARQUET_PREFIX%/}/$SINGLE_NAME" "$LOCAL_GP_DIR/$SINGLE_NAME" --region "$REGION" "${PROFILE_OPT[@]}"
+run_aws s3 cp "s3://${BUCKET}/${ASSETS_PREFIX}/$SINGLE_NAME" "$LOCAL_GP_DIR/$SINGLE_NAME" --region "$REGION" "${PROFILE_OPT[@]}"
 if ! docker run --rm \
   -v "${PWD}":/work \
   -v "$LOCAL_GP_DIR":/data \
@@ -295,7 +301,19 @@ if ! docker run --rm \
   log "GeoParquet verification failed"
   exit 1
 fi
-run_aws s3 cp "$LOCAL_GP_DIR/$SINGLE_NAME" "s3://${BUCKET}/${PARQUET_PREFIX%/}/$SINGLE_NAME" --region "$REGION" "${PROFILE_OPT[@]}"
+run_aws s3 cp "$LOCAL_GP_DIR/$SINGLE_NAME" "s3://${BUCKET}/${ASSETS_PREFIX}/$SINGLE_NAME" --region "$REGION" "${PROFILE_OPT[@]}"
+log "Cleaning staging prefix s3://${BUCKET}/${STAGING_PREFIX}/"
+run_aws s3 rm "s3://${BUCKET}/${STAGING_PREFIX}/" --recursive --region "$REGION" "${PROFILE_OPT[@]}"
+
+# Ensure Athena table location points to assets/ to avoid scanning non-Parquet JSON
+log "Updating Athena table location to s3://${BUCKET}/${ASSETS_PREFIX}/"
+SQL_ALTER_LOC="ALTER TABLE ${DATABASE}.${PARQUET_TABLE} SET LOCATION 's3://${BUCKET}/${ASSETS_PREFIX}/';"
+res=$(run_aws athena start-query-execution \
+    --query-string "$SQL_ALTER_LOC" \
+    --result-configuration "OutputLocation=$ATHENA_OUTPUT" \
+    --region "$REGION" "${PROFILE_OPT[@]}")
+qid=$(echo "$res" | jq -r '.QueryExecutionId')
+wait_for_query "$qid"
 rm -rf "$LOCAL_GP_DIR"
 
 log "Athena ingestion completed successfully."
@@ -329,3 +347,49 @@ res=$(run_aws athena start-query-execution \
     --region "$REGION" "${PROFILE_OPT[@]}")
 qid=$(echo "$res" | jq -r '.QueryExecutionId')
 wait_for_query "$qid"
+
+########## 8. Prepare local STAC workspace and sync assets ##########
+
+########## 9. Sync assets locally y generar STAC en una carpeta dedicada ##########
+# Derive a collection id from the parquet prefix (replace slashes with dashes)
+COLLECTION_ID=$(echo "${PARQUET_PREFIX%/}" | tr '/' '-')
+LOCAL_STAC_DIR=".stac/${COLLECTION_ID}"
+LOCAL_ASSETS_DIR="${LOCAL_STAC_DIR}/assets"
+LOCAL_ITEMS_DIR="${LOCAL_STAC_DIR}/items"
+LOCAL_COLLECTION_JSON="${LOCAL_STAC_DIR}/collection.json"
+
+mkdir -p "$LOCAL_ASSETS_DIR" "$LOCAL_ITEMS_DIR"
+log "Syncing assets from s3://${BUCKET}/${ASSETS_PREFIX}/ to ${LOCAL_ASSETS_DIR}"
+run_aws s3 sync "s3://${BUCKET}/${ASSETS_PREFIX}/" "$LOCAL_ASSETS_DIR/" --region "$REGION" "${PROFILE_OPT[@]}"
+
+COLLECTION_TITLE="PdE Buoys: ${PARQUET_TABLE}"
+COLLECTION_DESC="GeoParquet time-series for PdE buoys."
+
+log "Generating STAC locally under ${LOCAL_STAC_DIR}"
+if ! docker run --rm \
+  -v "${PWD}":/work \
+  -w /work python:3.11-slim bash -lc \
+  "set -euo pipefail; pip install --no-cache-dir pyarrow shapely >/dev/null && \
+   mkdir -p '${LOCAL_STAC_DIR}' '${LOCAL_ASSETS_DIR}' '${LOCAL_ITEMS_DIR}' && \
+   cd '${LOCAL_STAC_DIR}' && \
+   python /work/scripts/generate_stac_catalog.py \
+     --assets-dir 'assets' \
+     --items-dir 'items' \
+     --collection-id '${COLLECTION_ID}' \
+     --title '${COLLECTION_TITLE}' \
+     --description '${COLLECTION_DESC}' \
+     --lon ${LON} \
+     --lat ${LAT}"; then
+  log "STAC generation failed"
+  exit 1
+fi
+
+########## 10. Sync STAC catalog y assets de vuelta a S3 ##########
+log "Syncing ${LOCAL_ITEMS_DIR}/ to s3://${BUCKET}/${PARQUET_PREFIX%/}/items/"
+run_aws s3 sync "$LOCAL_ITEMS_DIR/" "s3://${BUCKET}/${PARQUET_PREFIX%/}/items/" --region "$REGION" "${PROFILE_OPT[@]}"
+log "Uploading ${LOCAL_COLLECTION_JSON} to s3://${BUCKET}/${PARQUET_PREFIX%/}/collection.json"
+run_aws s3 cp "$LOCAL_COLLECTION_JSON" "s3://${BUCKET}/${PARQUET_PREFIX%/}/collection.json" --region "$REGION" "${PROFILE_OPT[@]}"
+log "Syncing ${LOCAL_ASSETS_DIR}/ back to s3://${BUCKET}/${ASSETS_PREFIX}/ - include any new runs"
+run_aws s3 sync "$LOCAL_ASSETS_DIR/" "s3://${BUCKET}/${ASSETS_PREFIX}/" --region "$REGION" "${PROFILE_OPT[@]}"
+
+log "STAC catalog generation and sync completed."
