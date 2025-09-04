@@ -72,6 +72,7 @@ def build_collection(
     start: datetime,
     end: datetime,
     item_ids: List[str] | None = None,
+    extra_props: dict | None = None,
 ) -> dict:
     links = [
         {"rel": "root", "href": "./collection.json", "type": "application/json"},
@@ -84,7 +85,7 @@ def build_collection(
                 "type": "application/geo+json"
             })
 
-    return {
+    collection = {
         "type": "Collection",
         "stac_version": "1.0.0",
         "stac_extensions": [],
@@ -99,11 +100,59 @@ def build_collection(
         "links": links,
     }
 
+    # Add table extension with schema describing the GeoParquet columns
+    # See: https://stac-extensions.github.io/table/
+    table_ext = "https://stac-extensions.github.io/table/v1.2.0/schema.json"
+    collection.setdefault("stac_extensions", [])
+    if table_ext not in collection["stac_extensions"]:
+        collection["stac_extensions"].append(table_ext)
+    collection["table:columns"] = [
+        {
+            "name": "timestamp",
+            "type": "datetime",
+            "description": "UTC instant (Z); observation timestamp",
+        },
+        {
+            "name": "wind_speed",
+            "type": "number",
+            "description": "Mean wind speed (m/s); may be null",
+        },
+        {
+            "name": "wind_dir",
+            "type": "integer",
+            "description": "Wind direction of origin (degrees; 0=N, 90=E); may be null",
+        },
+        {
+            "name": "geometry",
+            "type": "binary",
+            "description": "Buoy position as WKB Point; may be null",
+        },
+    ]
+
+    # Merge any extra collection-level properties (top-level merge)
+    if extra_props:
+        # Allow extending stac_extensions if provided
+        if isinstance(extra_props, dict):
+            ex_ext = extra_props.get("stac_extensions")
+            if isinstance(ex_ext, list):
+                for url in ex_ext:
+                    if url not in collection["stac_extensions"]:
+                        collection["stac_extensions"].append(url)
+            # Shallow merge for other keys (caller can provide summaries/keywords/etc.)
+            for k, v in extra_props.items():
+                if k == "stac_extensions":
+                    continue
+                collection[k] = v
+
+    return collection
+
 
 def build_item(item_id: str, lon: float, lat: float,
                start: datetime, end: datetime, asset_href: str,
-               collection_id: str) -> dict:
-    return {
+               collection_id: str,
+               extra_properties: dict | None = None,
+               ) -> dict:
+    item = {
         "type": "Feature",
         "stac_version": "1.0.0",
         "id": item_id,
@@ -129,6 +178,12 @@ def build_item(item_id: str, lon: float, lat: float,
         ]
     }
 
+    # Merge extra item properties into properties
+    if extra_properties and isinstance(extra_properties, dict):
+        item["properties"].update(extra_properties)
+
+    return item
+
 
 def main():
     p = argparse.ArgumentParser(description="Generate a simple STAC collection and items for Parquet assets")
@@ -140,7 +195,23 @@ def main():
     p.add_argument("--lon", type=float, required=False, help="Fallback buoy longitude (if not inferable from Parquet)")
     p.add_argument("--lat", type=float, required=False, help="Fallback buoy latitude (if not inferable from Parquet)")
     p.add_argument("--timestamp-col", default="timestamp", help="Timestamp column name in Parquet")
+    p.add_argument("--item-properties", help="Path to JSON with extra STAC item properties to merge")
+    p.add_argument("--collection-properties", help="Path to JSON with extra STAC collection properties to merge (top-level)")
     args = p.parse_args()
+
+    # Load optional extra properties EARLY so they are available below
+    item_props: dict | None = None
+    coll_props: dict | None = None
+    if args.item_properties:
+        with open(args.item_properties, "r", encoding="utf-8") as f:
+            item_props = json.load(f)
+            if not isinstance(item_props, dict):
+                raise SystemExit("--item-properties JSON must be an object")
+    if args.collection_properties:
+        with open(args.collection_properties, "r", encoding="utf-8") as f:
+            coll_props = json.load(f)
+            if not isinstance(coll_props, dict):
+                raise SystemExit("--collection-properties JSON must be an object")
 
     os.makedirs(args.items_dir, exist_ok=True)
 
@@ -196,6 +267,7 @@ def main():
             # Item JSON lives in items/, so asset href must be relative to that location
             asset_href=f"./../assets/{fname}",
             collection_id=args.collection_id,
+            extra_properties=item_props,
         )
         with open(os.path.join(args.items_dir, f"{item_id}.json"), "w", encoding="utf-8") as f:
             json.dump(item, f, ensure_ascii=False, indent=2)
@@ -218,12 +290,12 @@ def main():
         start=overall_start,
         end=overall_end,
         item_ids=item_ids,
+        extra_props=coll_props,
     )
     with open("collection.json", "w", encoding="utf-8") as f:
         json.dump(collection, f, ensure_ascii=False, indent=2)
 
     print(f"Generated collection.json and {len(assets)} items in '{args.items_dir}'.")
-
-
+    
 if __name__ == "__main__":
     main()

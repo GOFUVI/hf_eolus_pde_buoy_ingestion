@@ -25,6 +25,10 @@ Options:
   --output-name NAME         Basename for the consolidated GeoParquet (no extension).
                              Final file will be 'NAME_0.parquet'. Defaults to the
                              last segment of --source-prefix.
+  --stac-item-properties-json FILE
+                            JSON file with extra STAC item properties to merge.
+  --stac-collection-properties-json FILE
+                            JSON file with extra STAC collection properties to merge.
   --help                     Display this help and exit.
 EOF
 }
@@ -35,6 +39,16 @@ log() {
     msg="$(date '+%Y-%m-%d %H:%M:%S') $*"
     echo "$msg" >> "$LOG_FILE"
     echo "$msg" >&2
+}
+
+# Portable absolute path resolver (no external deps)
+resolve_path_portable() {
+    local in_path="$1"
+    case "$in_path" in
+        /*) printf '%s\n' "$in_path" ;;
+        ~*) printf '%s\n' "${in_path/#\~/$HOME}" ;;
+        *)  printf '%s\n' "${PWD}/$in_path" ;;
+    esac
 }
 
 # Run an AWS CLI command and log output (stdout clean, stderr logged)
@@ -90,6 +104,8 @@ ATHENA_OUTPUT=""
 LON=""
 LAT=""
 OUTPUT_NAME=""
+STAC_ITEM_PROPS_JSON=""
+STAC_COLLECTION_PROPS_JSON=""
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -118,6 +134,10 @@ while [[ $# -gt 0 ]]; do
             LAT="$2"; shift 2 ;;
         --output-name)
             OUTPUT_NAME="$2"; shift 2 ;;
+        --stac-item-properties-json)
+            STAC_ITEM_PROPS_JSON="$2"; shift 2 ;;
+        --stac-collection-properties-json)
+            STAC_COLLECTION_PROPS_JSON="$2"; shift 2 ;;
         --help)
             usage; exit 0 ;;
         *)
@@ -366,8 +386,24 @@ COLLECTION_TITLE="PdE Buoys: ${PARQUET_TABLE}"
 COLLECTION_DESC="GeoParquet time-series for PdE buoys."
 
 log "Generating STAC locally under ${LOCAL_STAC_DIR}"
+
+# Optional mounts and args for extra STAC properties
+EXTRA_DOCKER_MOUNTS=()
+STAC_ARGS_STR=""
+if [ -n "$STAC_ITEM_PROPS_JSON" ]; then
+  ABS_ITEM_PROPS=$(resolve_path_portable "$STAC_ITEM_PROPS_JSON")
+  EXTRA_DOCKER_MOUNTS+=( -v "$ABS_ITEM_PROPS":/tmp/item_props.json:ro )
+  STAC_ARGS_STR+=" --item-properties /tmp/item_props.json"
+fi
+if [ -n "$STAC_COLLECTION_PROPS_JSON" ]; then
+  ABS_COLL_PROPS=$(resolve_path_portable "$STAC_COLLECTION_PROPS_JSON")
+  EXTRA_DOCKER_MOUNTS+=( -v "$ABS_COLL_PROPS":/tmp/collection_props.json:ro )
+  STAC_ARGS_STR+=" --collection-properties /tmp/collection_props.json"
+fi
+
 if ! docker run --rm \
   -v "${PWD}":/work \
+  "${EXTRA_DOCKER_MOUNTS[@]}" \
   -w /work python:3.11-slim bash -lc \
   "set -euo pipefail; pip install --no-cache-dir pyarrow shapely >/dev/null && \
    mkdir -p '${LOCAL_STAC_DIR}' '${LOCAL_ASSETS_DIR}' '${LOCAL_ITEMS_DIR}' && \
@@ -379,7 +415,7 @@ if ! docker run --rm \
      --title '${COLLECTION_TITLE}' \
      --description '${COLLECTION_DESC}' \
      --lon ${LON} \
-     --lat ${LAT}"; then
+     --lat ${LAT}${STAC_ARGS_STR}"; then
   log "STAC generation failed"
   exit 1
 fi
@@ -389,7 +425,9 @@ log "Syncing ${LOCAL_ITEMS_DIR}/ to s3://${BUCKET}/${PARQUET_PREFIX%/}/items/"
 run_aws s3 sync "$LOCAL_ITEMS_DIR/" "s3://${BUCKET}/${PARQUET_PREFIX%/}/items/" --region "$REGION" "${PROFILE_OPT[@]}"
 log "Uploading ${LOCAL_COLLECTION_JSON} to s3://${BUCKET}/${PARQUET_PREFIX%/}/collection.json"
 run_aws s3 cp "$LOCAL_COLLECTION_JSON" "s3://${BUCKET}/${PARQUET_PREFIX%/}/collection.json" --region "$REGION" "${PROFILE_OPT[@]}"
-log "Syncing ${LOCAL_ASSETS_DIR}/ back to s3://${BUCKET}/${ASSETS_PREFIX}/ - include any new runs"
-run_aws s3 sync "$LOCAL_ASSETS_DIR/" "s3://${BUCKET}/${ASSETS_PREFIX}/" --region "$REGION" "${PROFILE_OPT[@]}"
+log "Syncing Parquet assets back to s3://${BUCKET}/${ASSETS_PREFIX}/"
+# Only upload Parquet assets to avoid non-Parquet artifacts in Athena location
+run_aws s3 sync "$LOCAL_ASSETS_DIR/" "s3://${BUCKET}/${ASSETS_PREFIX}/" \
+  --exclude "*" --include "*.parquet" --region "$REGION" "${PROFILE_OPT[@]}"
 
 log "STAC catalog generation and sync completed."
