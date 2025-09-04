@@ -92,7 +92,7 @@ def build_collection(
         "id": collection_id,
         "title": title,
         "description": description,
-        "license": "proprietary",
+        "license": "GPL-3.0",
         "extent": {
             "spatial": {"bbox": [bbox]},
             "temporal": {"interval": [[isoformat(start), isoformat(end)]]}

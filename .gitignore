@@ -6,3 +6,6 @@ assets/
 items/
 collection.json
 .stac/
+stac_properties_collection.json
+stac_properties_item.json
+stac_server.py
