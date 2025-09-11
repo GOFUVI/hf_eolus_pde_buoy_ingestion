@@ -149,7 +149,18 @@ Through this pipeline, **PdE buoy data becomes readily accessible for analysis**
 
 The HF-EOLUS PdE Buoy Ingestion Pipeline allows oceanographers and other scientists to convert raw buoy observations into a modern data format with **one command**. By packaging decades of wind measurements into a single geospatial Parquet file and a STAC metadata catalog, it becomes much easier to perform large-scale analyses and to integrate buoy data with other datasets (like model outputs, satellite data, or HF radar readings). This pipeline is part of a broader effort in HF-EOLUS to adopt cloud-native geospatial practices for marine data. We encourage users to refer to the accompanying **HF-EOLUS GeoParquet & STAC specification repository** for detailed documentation of the data standards [3][], and to use these tools to advance collaborative research.
 
-**Acknowledgements:** This development was supported by the HF-EOLUS project (TED2021-129551B-I00), funded by MICIU/AEI (Spain) and EU NextGenerationEU/PRTR. We thank Puertos del Estado for making the buoy data publicly available, and the open-source community for tools like Parquet, STAC, AWS Athena, and Docker that enable workflows like this. The software is provided under an open license (see repository for details) without warranty; users should verify outputs for their specific use cases.
+## Acknowledgements
+
+This work has been funded by the HF-EOLUS project (TED2021-129551B-I00), financed by MICIU/AEI /10.13039/501100011033 and by the European Union NextGenerationEU/PRTR - BDNS 598843 - Component 17 - Investment I3. Members of the Marine Research Centre (CIM) of the University of Vigo have participated in the development of this repository. We thank Puertos del Estado for making the buoy data publicly available, and the open-source community for tools like Parquet, STAC, AWS Athena, and Docker that enable workflows like this.
+
+
+
+## Disclaimer
+
+This software is provided "as is", without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose, and noninfringement. In no event shall the authors or copyright holders be liable for any claim, damages, or other liability, whether in an action of contract, tort, or otherwise, arising from, out of, or in connection with the software or the use or other dealings in the software. Users should verify outputs for their specific use cases.
+
+# References
+
 
 [1]: https://github.com/GOFUVI/hf_eouls_geoparquet_stac_specs/blob/HEAD/geoparquet_specs.md
 [2]: https://stacspec.org/
@@ -158,3 +169,27 @@ The HF-EOLUS PdE Buoy Ingestion Pipeline allows oceanographers and other scienti
 
 [Portus (Puertos del Estado Oceanography)]: https://portus.puertos.es
 [stac-browser]: https://github.com/radiantearth/stac-browser
+
+---
+<p align="center">
+  <a href="https://next-generation-eu.europa.eu/">
+    <img src="logos/EN_Funded_by_the_European_Union_RGB_POS.png" alt="Funded by the European Union" height="80"/>
+  </a>
+  <a href="https://planderecuperacion.gob.es/">
+    <img src="logos/LOGO%20COLOR.png" alt="Logo Color" height="80"/>
+  </a>
+  <a href="https://www.aei.gob.es/">
+    <img src="logos/logo_aei.png" alt="AEI Logo" height="80"/>
+  </a>
+  <a href="https://www.ciencia.gob.es/">
+    <img src="logos/MCIU_header.svg" alt="MCIU Header" height="80"/>
+  </a>
+  <a href="https://cim.uvigo.gal">
+    <img src="logos/Logotipo_CIM_original.png" alt="CIM logo" height="80"/>
+  </a>
+  <a href="https://www.iim.csic.es/">
+    <img src="logos/IIM.svg" alt="IIM logo" height="80"/>
+  </a>
+
+  
+</p>
