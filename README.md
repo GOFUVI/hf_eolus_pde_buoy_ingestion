@@ -145,6 +145,46 @@ Through this pipeline, **PdE buoy data becomes readily accessible for analysis**
 
 -   **Extensibility:** Although designed for Puertos del Estado buoy data, this pipeline could ingest any similar time-series point data with minimal changes. If your CSV schema is different, you might need to adjust how Athena creates the table (currently the script targets PdE wind variables) and update the STAC/column metadata accordingly. The script could be extended to loop over multiple buoys automatically or to handle real-time incremental updates (for instance, ingest latest data regularly). However, the current version is focused on static bulk ingestion for archival data and on wind observations; supporting other variables (e.g., waves) would require adapting the schema and STAC properties.
 
+## Column Requirements (PdE) and Subset Utility
+
+For `scripts/ingest_PdE_buoys.sh` to work correctly in Athena, the files under `--source-prefix` must meet these format and column requirements:
+
+- Delimiter: tab (`\t`). The external table is created with `FIELDS TERMINATED BY '\t'`.
+- Headers: the first 2 lines are skipped (`skip.header.line.count=2`).
+  - Line 1: may be an informational line without separators (e.g., `Valor nulo: -9999.9`).
+  - Line 2: column header line (or a second line to skip).
+- Required columns and order (exactly 3):
+  1. `timestamp_str`: datetime in the format `YYYY MM DD HH` (e.g., `2021 02 01 03`).
+  2. `wind_speed_str`: average wind speed in m/s.
+  3. `wind_direction_str`: wind direction in degrees (0=N, 90=E).
+
+For full PdE CSV exports (Portus), the typical mapping is:
+
+- Column 1 → `Fecha (GMT)` → `timestamp_str`
+- Column 19 → `Velocidad media del viento(m/s)` → `wind_speed_str`
+- Column 20 → `Direc. de proced. del Viento(0=N,90=E)` → `wind_direction_str`
+
+`Canal de obtención de los datos` is not required for ingestion; use only the 3 columns above. To avoid parsing ambiguities, we recommend the final file contain only those 3 columns in that order, separated by tabs.
+
+### Prepare the file with `scripts/subset_buoy_columns.sh`
+
+If your original CSV does not meet these requirements (column order or count), create a subset from the PdE CSV while preserving the source format:
+
+```bash
+scripts/subset_buoy_columns.sh <input.csv> "1,19,20" <output.csv>
+```
+
+Notes:
+
+- The utility preserves the original separator. Ingestion requires tabs: if your subset is not `\t`-separated, convert it to TSV before uploading to S3. For example, if the subset uses `;`:
+
+  ```bash
+  # Keep the first line intact and replace ';' with tabs from the second line onward
+  sed -E '1p;2,$s/;/\t/g' <output.csv> > <output.tsv>
+  ```
+
+- Ensure there are two initial lines to skip (informational + header). If your source has only one header line, either change `skip.header.line.count` to `1` in `scripts/ingest_PdE_buoys.sh` or prepend an informational first line.
+
 ## Conclusion
 
 The HF-EOLUS PdE Buoy Ingestion Pipeline allows oceanographers and other scientists to convert raw buoy observations into a modern data format with **one command**. By packaging decades of wind measurements into a single geospatial Parquet file and a STAC metadata catalog, it becomes much easier to perform large-scale analyses and to integrate buoy data with other datasets (like model outputs, satellite data, or HF radar readings). This pipeline is part of a broader effort in HF-EOLUS to adopt cloud-native geospatial practices for marine data. We encourage users to refer to the accompanying **HF-EOLUS GeoParquet & STAC specification repository** for detailed documentation of the data standards [3][], and to use these tools to advance collaborative research.
